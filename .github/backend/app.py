@@ -1,6 +1,7 @@
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 from models import db, Product, Customer, Order, OrderItem, Admin
+from dotenv import load_dotenv
 import os
 from datetime import datetime
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -9,13 +10,14 @@ from werkzeug.security import generate_password_hash, check_password_hash
 app = Flask(__name__)
 
 # Configuration
+load_dotenv()
 app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///rocket_business.db'
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
-app.config['SECRET_KEY'] = 'your-secret-key-here'
+app.config['SECRET_KEY'] = os.getenv('SECRET_KEY')
 
 # Initialize extensions
 db.init_app(app)
-CORS(app)  # This allows your React frontend to communicate with Flask backend
+CORS(app)  # This allows React frontend to communicate with Flask backend
 
 # Create tables
 with app.app_context():
