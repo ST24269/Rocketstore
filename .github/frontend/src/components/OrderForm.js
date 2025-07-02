@@ -1,0 +1,374 @@
+import React, { useState, useEffect } from 'react';
+import axios from 'axios';
+import { Plus, Minus, Trash2, ShoppingCart } from 'lucide-react';
+import { toast } from 'react-toastify';
+
+const OrderForm = () => {
+  const [products, setProducts] = useState([]);
+  const [orderItems, setOrderItems] = useState([]);
+  const [customer, setCustomer] = useState({
+    first_name: '',
+    last_name: '',
+    email: '',
+    phone: '',
+    address: ''
+  });
+  const [deliveryFee, setDeliveryFee] = useState(0);
+  const [discountAmount, setDiscountAmount] = useState(0);
+  const [notes, setNotes] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    fetchProducts();
+  }, []);
+
+  const fetchProducts = async () => {
+    try {
+      const response = await axios.get('/api/products');
+      setProducts(response.data.filter(p => p.stock_quantity > 0));
+    } catch (error) {
+      toast.error('Failed to fetch products');
+    }
+  };
+
+  const addToOrder = (product) => {
+    const existingItem = orderItems.find(item => item.product_id === product.id);
+    
+    if (existingItem) {
+      if (existingItem.quantity < product.max_per_order && existingItem.quantity < product.stock_quantity) {
+        setOrderItems(orderItems.map(item =>
+          item.product_id === product.id
+            ? { ...item, quantity: item.quantity + 1 }
+            : item
+        ));
+      } else {
+        toast.warning(`Maximum ${product.max_per_order} items allowed for ${product.name}`);
+      }
+    } else {
+      setOrderItems([...orderItems, {
+        product_id: product.id,
+        product: product,
+        quantity: 1
+      }]);
+    }
+  };
+
+  const updateQuantity = (productId, newQuantity) => {
+    const product = products.find(p => p.id === productId);
+    
+    if (newQuantity === 0) {
+      removeFromOrder(productId);
+      return;
+    }
+    
+    if (newQuantity > product.max_per_order) {
+      toast.warning(`Maximum ${product.max_per_order} items allowed for ${product.name}`);
+      return;
+    }
+    
+    if (newQuantity > product.stock_quantity) {
+      toast.warning(`Only ${product.stock_quantity} items available for ${product.name}`);
+      return;
+    }
+    
+    setOrderItems(orderItems.map(item =>
+      item.product_id === productId
+        ? { ...item, quantity: newQuantity }
+        : item
+    ));
+  };
+
+  const removeFromOrder = (productId) => {
+    setOrderItems(orderItems.filter(item => item.product_id !== productId));
+  };
+
+  const calculateSubtotal = () => {
+    return orderItems.reduce((total, item) => total + (item.product.price * item.quantity), 0);
+  };
+
+  const calculateTotal = () => {
+    return calculateSubtotal() + deliveryFee - discountAmount;
+  };
+
+  const validateOrder = async () => {
+    try {
+      const response = await axios.post('/api/orders/validate', {
+        order_items: orderItems.map(item => ({
+          product_id: item.product_id,
+          quantity: item.quantity
+        }))
+      });
+      return response.data.valid;
+    } catch (error) {
+      if (error.response?.data?.errors) {
+        error.response.data.errors.forEach(err => toast.error(err));
+      } else {
+        toast.error('Failed to validate order');
+      }
+      return false;
+    }
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    
+    if (orderItems.length === 0) {
+      toast.error('Please add at least one item to your order');
+      return;
+    }
+    
+    if (!customer.first_name || !customer.last_name || !customer.email) {
+      toast.error('Please fill in all required customer information');
+      return;
+    }
+    
+    setLoading(true);
+    
+    try {
+      const isValid = await validateOrder();
+      if (!isValid) {
+        setLoading(false);
+        return;
+      }
+      
+      const orderData = {
+        customer: customer,
+        order_items: orderItems.map(item => ({
+          product_id: item.product_id,
+          quantity: item.quantity
+        })),
+        delivery_fee: deliveryFee,
+        discount_amount: discountAmount,
+        notes: notes
+      };
+      
+      const response = await axios.post('/api/orders', orderData);
+      
+      toast.success(`Order ${response.data.order_number} created successfully!`);
+      
+      // Reset form
+      setOrderItems([]);
+      setCustomer({
+        first_name: '',
+        last_name: '',
+        email: '',
+        phone: '',
+        address: ''
+      });
+      setDeliveryFee(0);
+      setDiscountAmount(0);
+      setNotes('');
+      
+      // Refresh products to update stock
+      fetchProducts();
+      
+    } catch (error) {
+      toast.error(error.response?.data?.error || 'Failed to create order');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="max-w-6xl mx-auto">
+      <h2 className="text-3xl font-bold text-gray-900 mb-8">Create Order</h2>
+      
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+        {/* Product Selection */}
+        <div className="bg-white p-6 rounded-lg shadow-md">
+          <h3 className="text-xl font-semibold mb-4">Select Products</h3>
+          <div className="space-y-4 max-h-96 overflow-y-auto">
+            {products.map(product => (
+              <div key={product.id} className="flex items-center justify-between p-4 border border-gray-200 rounded-lg">
+                <div className="flex-1">
+                  <h4 className="font-medium">{product.name}</h4>
+                  <p className="text-sm text-gray-600">${product.price}</p>
+                  <p className="text-xs text-gray-500">Stock: {product.stock_quantity}</p>
+                </div>
+                <button
+                  onClick={() => addToOrder(product)}
+                  className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+        
+        {/* Order Summary */}
+        <div className="bg-white p-6 rounded-lg shadow-md">
+          <h3 className="text-xl font-semibold mb-4">Order Summary</h3>
+          
+          {orderItems.length === 0 ? (
+            <div className="text-center py-8">
+              <ShoppingCart className="w-12 h-12 text-gray-400 mx-auto mb-4" />
+              <p className="text-gray-500">No items in order</p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {orderItems.map(item => (
+                <div key={item.product_id} className="flex items-center justify-between p-4 border border-gray-200 rounded-lg">
+                  <div className="flex-1">
+                    <h4 className="font-medium">{item.product.name}</h4>
+                    <p className="text-sm text-gray-600">${item.product.price} each</p>
+                  </div>
+                  <div className="flex items-center space-x-2">
+                    <button
+                      onClick={() => updateQuantity(item.product_id, item.quantity - 1)}
+                      className="p-1 bg-gray-200 rounded-md hover:bg-gray-300"
+                    >
+                      <Minus className="w-4 h-4" />
+                    </button>
+                    <span className="w-8 text-center">{item.quantity}</span>
+                    <button
+                      onClick={() => updateQuantity(item.product_id, item.quantity + 1)}
+                      className="p-1 bg-gray-200 rounded-md hover:bg-gray-300"
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={() => removeFromOrder(item.product_id)}
+                      className="p-1 bg-red-200 text-red-600 rounded-md hover:bg-red-300"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="ml-4 text-right">
+                    <p className="font-medium">${(item.product.price * item.quantity).toFixed(2)}</p>
+                  </div>
+                </div>
+              ))}
+              
+              <div className="pt-4 border-t border-gray-200">
+                <div className="flex justify-between mb-2">
+                  <span>Subtotal:</span>
+                  <span>${calculateSubtotal().toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between mb-2">
+                  <span>Delivery Fee:</span>
+                  <span>${deliveryFee.toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between mb-2">
+                  <span>Discount:</span>
+                  <span>-${discountAmount.toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between font-bold text-lg pt-2 border-t border-gray-200">
+                  <span>Total:</span>
+                  <span>${calculateTotal().toFixed(2)}</span>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+      
+      {/* Customer Information Form */}
+      <form onSubmit={handleSubmit} className="mt-8 bg-white p-6 rounded-lg shadow-md">
+        <h3 className="text-xl font-semibold mb-4">Customer Information</h3>
+        
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">First Name *</label>
+            <input
+              type="text"
+              required
+              value={customer.first_name}
+              onChange={(e) => setCustomer({...customer, first_name: e.target.value})}
+              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">Last Name *</label>
+            <input
+              type="text"
+              required
+              value={customer.last_name}
+              onChange={(e) => setCustomer({...customer, last_name: e.target.value})}
+              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">Email *</label>
+            <input
+              type="email"
+              required
+              value={customer.email}
+              onChange={(e) => setCustomer({...customer, email: e.target.value})}
+              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">Phone</label>
+            <input
+              type="tel"
+              value={customer.phone}
+              onChange={(e) => setCustomer({...customer, phone: e.target.value})}
+              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+            />
+          </div>
+        </div>
+        
+        <div className="mb-6">
+          <label className="block text-sm font-medium text-gray-700 mb-2">Address</label>
+          <textarea
+            value={customer.address}
+            onChange={(e) => setCustomer({...customer, address: e.target.value})}
+            rows={3}
+            className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+          />
+        </div>
+        
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">Delivery Fee</label>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={deliveryFee}
+              onChange={(e) => setDeliveryFee(parseFloat(e.target.value) || 0)}
+              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">Discount Amount</label>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={discountAmount}
+              onChange={(e) => setDiscountAmount(parseFloat(e.target.value) || 0)}
+              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+            />
+          </div>
+        </div>
+        
+        <div className="mb-6">
+          <label className="block text-sm font-medium text-gray-700 mb-2">Notes</label>
+          <textarea
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            rows={3}
+            className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+            placeholder="Any special instructions or notes..."
+          />
+        </div>
+        
+        <button
+          type="submit"
+          disabled={loading || orderItems.length === 0}
+          className={`w-full py-3 px-4 rounded-md font-medium transition-colors ${
+            loading || orderItems.length === 0
+              ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
+              : 'bg-blue-600 text-white hover:bg-blue-700 focus:ring-2 focus:ring-blue-500 focus:ring-offset-2'
+          }`}
+        >
+          {loading ? 'Creating Order...' : 'Create Order'}
+        </button>
+      </form>
+    </div>
+  );
+};
+
+export default OrderForm;

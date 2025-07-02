@@ -5,7 +5,10 @@ from dotenv import load_dotenv
 import os
 from datetime import datetime
 from werkzeug.security import generate_password_hash, check_password_hash
-
+from routes.auth import auth_bp
+from routes.products import products_bp  
+from routes.orders import orders_bp
+from routes.analytics import analytics_bp
 # Create Flask app
 app = Flask(__name__)
 
