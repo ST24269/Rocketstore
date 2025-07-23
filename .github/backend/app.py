@@ -9,6 +9,7 @@ from routes.auth import auth_bp
 from routes.products import products_bp  
 from routes.orders import orders_bp
 from routes.analytics import analytics_bp
+
 # Create Flask app
 app = Flask(__name__)
 
@@ -18,14 +19,31 @@ app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///rocket_business.db'
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 app.config['SECRET_KEY'] = os.getenv('SECRET_KEY')
 
+# Register blueprints
+app.register_blueprint(auth_bp, url_prefix='/api')
+app.register_blueprint(products_bp, url_prefix='/api')
+app.register_blueprint(orders_bp, url_prefix='/api')
+app.register_blueprint(analytics_bp, url_prefix='/api')
+
 # Initialize extensions
 db.init_app(app)
-CORS(app)  # This allows React frontend to communicate with Flask backend
+CORS(app)
 
 # Create tables
 with app.app_context():
     db.create_all()
-    
+
+    # Create an admin user if not exists
+    existing_admin = Admin.query.filter_by(username='admin').first()
+    if not existing_admin:
+        admin = Admin(
+            username='admin',
+            email='admin@gmail.com',  
+            password_hash=generate_password_hash('admin123')
+        )
+        db.session.add(admin)
+        db.session.commit()
+
     # Add some sample products if database is empty
     if Product.query.count() == 0:
         sample_products = [
@@ -60,52 +78,23 @@ with app.app_context():
         
         db.session.commit()
 
-# API Routes
+def calculate_delivery_fee(subtotal):
+    """Calculate delivery fee based on order subtotal"""
+    if subtotal >= 50:
+        return 0.0  # Free delivery for orders over $50
+    else:
+        return 5.99  # Standard delivery fee
 
-@app.route('/api/products', methods=['GET'])
-def get_products():
-    """Get all active products"""
-    try:
-        products = Product.query.filter_by(is_active=True).all()
-        return jsonify([product.to_dict() for product in products])
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
-
-@app.route('/api/products/<int:product_id>', methods=['GET'])
-def get_product(product_id):
-    """Get a specific product"""
-    try:
-        product = Product.query.get_or_404(product_id)
-        return jsonify(product.to_dict())
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
-
-@app.route('/api/products', methods=['POST'])
-def create_product():
-    """Create a new product (Admin only)"""
-    try:
-        data = request.get_json()
-        
-        product = Product(
-            name=data['name'],
-            description=data.get('description', ''),
-            price=float(data['price']),
-            stock_quantity=int(data.get('stock_quantity', 0)),
-            category=data.get('category', ''),
-            image_url=data.get('image_url', ''),
-            max_per_order=int(data.get('max_per_order', 10))
-        )
-        
-        db.session.add(product)
-        db.session.commit()
-        
-        return jsonify(product.to_dict()), 201
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+def calculate_discount(subtotal):
+    """Calculate discount based on order subtotal"""
+    if subtotal >= 100:
+        return 10.0  # $10 discount for orders over $100
+    else:
+        return 0.0
 
 @app.route('/api/orders', methods=['POST'])
 def create_order():
-    """Create a new order"""
+    """Create a new order with server-side calculations"""
     try:
         data = request.get_json()
         
@@ -124,30 +113,24 @@ def create_order():
             db.session.add(customer)
             db.session.flush()  # To get the customer ID
         
-        # Calculate totals
+        # Calculate subtotal first
         subtotal = 0
         order_items_data = data['order_items']
         
-        # Create order
-        order = Order(
-            customer_id=customer.id,
-            subtotal=0,  # Will calculate below
-            delivery_fee=float(data.get('delivery_fee', 0)),
-            discount_amount=float(data.get('discount_amount', 0)),
-            total_amount=0,  # Will calculate below
-            notes=data.get('notes', '')
-        )
-        
-        db.session.add(order)
-        db.session.flush()  # To get the order ID
-        
-        # Create order items and validate stock
+        # Validate items and calculate subtotal
         for item_data in order_items_data:
             product = Product.query.get(item_data['product_id'])
             if not product:
                 return jsonify({'error': f"Product {item_data['product_id']} not found"}), 400
             
+            if not product.is_active:
+                return jsonify({'error': f"{product.name} is no longer available"}), 400
+            
             quantity = int(item_data['quantity'])
+            
+            # Validate quantity
+            if quantity <= 0:
+                return jsonify({'error': f"Invalid quantity for {product.name}"}), 400
             
             # Check stock
             if product.stock_quantity < quantity:
@@ -156,6 +139,31 @@ def create_order():
             # Check max per order
             if quantity > product.max_per_order:
                 return jsonify({'error': f"Maximum {product.max_per_order} items allowed for {product.name}"}), 400
+            
+            subtotal += product.price * quantity
+
+        # SERVER-SIDE CALCULATIONS - Cannot be manipulated by client
+        delivery_fee = calculate_delivery_fee(subtotal)
+        discount_amount = calculate_discount(subtotal)
+        total_amount = subtotal + delivery_fee - discount_amount
+        
+        # Create order with calculated values
+        order = Order(
+            customer_id=customer.id,
+            subtotal=subtotal,
+            delivery_fee=delivery_fee,
+            discount_amount=discount_amount,
+            total_amount=total_amount,
+            notes=data.get('notes', '')
+        )
+        
+        db.session.add(order)
+        db.session.flush()  # To get the order ID
+        
+        # Create order items and update stock
+        for item_data in order_items_data:
+            product = Product.query.get(item_data['product_id'])
+            quantity = int(item_data['quantity'])
             
             # Create order item
             total_price = product.price * quantity
@@ -168,14 +176,9 @@ def create_order():
             )
             
             db.session.add(order_item)
-            subtotal += total_price
             
             # Update stock
             product.stock_quantity -= quantity
-        
-        # Update order totals
-        order.subtotal = subtotal
-        order.total_amount = subtotal + order.delivery_fee - order.discount_amount
         
         db.session.commit()
         
@@ -183,6 +186,40 @@ def create_order():
         
     except Exception as e:
         db.session.rollback()
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/orders/calculate', methods=['POST'])
+def calculate_order_total():
+    """Calculate order totals for frontend preview (before actual order creation)"""
+    try:
+        data = request.get_json()
+        order_items_data = data.get('order_items', [])
+        
+        # Calculate subtotal
+        subtotal = 0
+        for item_data in order_items_data:
+            product = Product.query.get(item_data['product_id'])
+            if not product:
+                return jsonify({'error': f"Product {item_data['product_id']} not found"}), 400
+            
+            quantity = int(item_data['quantity'])
+            subtotal += product.price * quantity
+        
+        # Calculate fees and discounts
+        delivery_fee = calculate_delivery_fee(subtotal)
+        discount_amount = calculate_discount(subtotal)
+        total_amount = subtotal + delivery_fee - discount_amount
+        
+        return jsonify({
+            'subtotal': subtotal,
+            'delivery_fee': delivery_fee,
+            'discount_amount': discount_amount,
+            'total_amount': total_amount,
+            'discount_applied': discount_amount > 0,
+            'free_delivery': delivery_fee == 0
+        })
+        
+    except Exception as e:
         return jsonify({'error': str(e)}), 500
 
 @app.route('/api/orders', methods=['GET'])
@@ -256,6 +293,7 @@ def update_order_status(order_id):
 def get_dashboard_stats():
     """Get dashboard statistics"""
     try:
+        print("Fetching dashboard statistics...")
         stats = {
             'total_products': Product.query.filter_by(is_active=True).count(),
             'total_orders': Order.query.count(),
@@ -266,6 +304,7 @@ def get_dashboard_stats():
         
         return jsonify(stats)
     except Exception as e:
+        print("Error fetching dashboard stats:", str(e))
         return jsonify({'error': str(e)}), 500
 
 if __name__ == '__main__':

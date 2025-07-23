@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { Rocket, Package, Search } from 'lucide-react';
 import { toast } from 'react-toastify';
+axios.get(`${process.env.REACT_APP_API_BASE_URL}/api/products`)
 
 const ProductList = () => {
   const [products, setProducts] = useState([]);

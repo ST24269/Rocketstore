@@ -1,13 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, LineChart, Line } from 'recharts';
-import { DollarSign, Package, ShoppingCart, Users, TrendingUp, AlertTriangle } from 'lucide-react';
+import { DollarSign, Package, ShoppingCart, TrendingUp, AlertTriangle } from 'lucide-react';
 import { toast } from 'react-toastify';
 import { useNavigate } from 'react-router-dom';
 
 const AdminDashboard = () => {
   const [salesData, setSalesData] = useState(null);
   const [inventoryData, setInventoryData] = useState(null);
+  const [dashboardStats, setDashboardStats] = useState(null);
+  const [recentOrders, setRecentOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [dateRange, setDateRange] = useState(30);
   const navigate = useNavigate();
@@ -25,18 +27,39 @@ const AdminDashboard = () => {
   const fetchAnalytics = async () => {
     try {
       setLoading(true);
-      const [salesResponse, inventoryResponse] = await Promise.all([
-        axios.get(`/api/analytics/sales?days=${dateRange}`),
-        axios.get('/api/analytics/inventory')
+      
+      // Configure axios to include credentials for session management
+      const axiosConfig = {
+        withCredentials: true,
+        headers: {
+          'Content-Type': 'application/json',
+        }
+      };
+
+      const [salesResponse, inventoryResponse, statsResponse, ordersResponse] = await Promise.all([
+        axios.get(`/api/analytics/sales?days=${dateRange}`, axiosConfig),
+        axios.get('/api/analytics/inventory', axiosConfig),
+        axios.get('/api/dashboard/stats', axiosConfig),
+        axios.get('/api/orders', axiosConfig)
       ]);
       
       setSalesData(salesResponse.data);
       setInventoryData(inventoryResponse.data);
+      setDashboardStats(statsResponse.data);
+      
+      // Get the 5 most recent orders
+      const orders = ordersResponse.data.slice(0, 5);
+      setRecentOrders(orders);
+      
     } catch (error) {
+      console.error('Analytics fetch error:', error);
       toast.error('Failed to fetch analytics data');
+      
       if (error.response?.status === 401) {
         localStorage.removeItem('admin');
         navigate('/admin/login');
+      } else if (error.response?.status === 404) {
+        toast.error('API endpoint not found. Please check your server configuration.');
       }
     } finally {
       setLoading(false);
@@ -45,7 +68,7 @@ const AdminDashboard = () => {
 
   const handleLogout = async () => {
     try {
-      await axios.post('/api/auth/logout');
+      await axios.post('/api/auth/logout', {}, { withCredentials: true });
       localStorage.removeItem('admin');
       toast.success('Logged out successfully');
       navigate('/admin/login');
@@ -54,6 +77,27 @@ const AdminDashboard = () => {
       localStorage.removeItem('admin');
       navigate('/admin/login');
     }
+  };
+
+  const formatDate = (dateString) => {
+    return new Date(dateString).toLocaleDateString('en-US', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+  };
+
+  const getStatusBadgeClass = (status) => {
+    const classes = {
+      pending: 'bg-yellow-100 text-yellow-800',
+      confirmed: 'bg-blue-100 text-blue-800',
+      shipped: 'bg-purple-100 text-purple-800',
+      delivered: 'bg-green-100 text-green-800',
+      cancelled: 'bg-red-100 text-red-800'
+    };
+    return classes[status] || 'bg-gray-100 text-gray-800';
   };
 
   if (loading) {
@@ -109,6 +153,12 @@ const AdminDashboard = () => {
             Manage Products
           </button>
           <button
+            onClick={() => navigate('/admin/orders')}
+            className="px-4 py-2 bg-green-600 text-white rounded-md hover:bg-green-700 focus:ring-2 focus:ring-green-500 focus:ring-offset-2"
+          >
+            Manage Orders
+          </button>
+          <button
             onClick={handleLogout}
             className="px-4 py-2 bg-red-600 text-white rounded-md hover:bg-red-700 focus:ring-2 focus:ring-red-500 focus:ring-offset-2"
           >
@@ -118,7 +168,7 @@ const AdminDashboard = () => {
       </div>
 
       {/* Stats Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-6 mb-8">
         <StatCard
           title="Total Sales"
           value={`$${salesData?.total_sales?.toFixed(2) || '0.00'}`}
@@ -143,6 +193,12 @@ const AdminDashboard = () => {
           icon={Package}
           color="bg-yellow-500"
         />
+        <StatCard
+          title="Pending Orders"
+          value={dashboardStats?.pending_orders || 0}
+          icon={AlertTriangle}
+          color="bg-orange-500"
+        />
       </div>
 
       {/* Charts */}
@@ -155,7 +211,7 @@ const AdminDashboard = () => {
               <CartesianGrid strokeDasharray="3 3" />
               <XAxis dataKey="date" />
               <YAxis />
-              <Tooltip />
+              <Tooltip formatter={(value, name) => [`$${value.toFixed(2)}`, 'Sales']} />
               <Line type="monotone" dataKey="sales" stroke="#3B82F6" strokeWidth={2} />
             </LineChart>
           </ResponsiveContainer>
@@ -228,12 +284,35 @@ const AdminDashboard = () => {
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-gray-200">
-              {/* This would be populated with recent orders data */}
-              <tr>
-                <td colSpan="5" className="px-6 py-4 text-center text-gray-500">
-                  No recent orders to display
-                </td>
-              </tr>
+              {recentOrders.length > 0 ? (
+                recentOrders.map((order) => (
+                  <tr key={order.id}>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
+                      #{order.id}
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                      {order.customer?.first_name} {order.customer?.last_name}
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
+                      ${order.total_amount?.toFixed(2)}
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap">
+                      <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${getStatusBadgeClass(order.status)}`}>
+                        {order.status}
+                      </span>
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                      {formatDate(order.created_at)}
+                    </td>
+                  </tr>
+                ))
+              ) : (
+                <tr>
+                  <td colSpan="5" className="px-6 py-4 text-center text-gray-500">
+                    No recent orders to display
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>

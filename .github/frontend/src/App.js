@@ -10,6 +10,9 @@ import OrderForm from './components/OrderForm';
 import ProductManager from './components/ProductManager';
 import AdminLogin from './components/AdminLogin';
 import AdminDashboard from './pages/AdminDashboard';
+import OrderManager from './components/OrderManager';
+
+
 
 function App() {
   return (
@@ -34,6 +37,8 @@ function App() {
             <Route path="/admin" element={<AdminDashboard />} />
             <Route path="/admin/products" element={<ProductManager />} />
             <Route path="*" element={<Navigate to="/" replace />} />
+            <Route path="/admin/orders" element={<OrderManager />} />
+
           </Routes>
         </main>
 
@@ -49,21 +54,11 @@ function App() {
           pauseOnHover
         />
       </div>
+
+
     </Router>
   );
 }
 
 export default App;
 
-// src/index.js
-import React from 'react';
-import ReactDOM from 'react-dom/client';
-import './index.css';
-import App from './App';
-
-const root = ReactDOM.createRoot(document.getElementById('root'));
-root.render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>
-);

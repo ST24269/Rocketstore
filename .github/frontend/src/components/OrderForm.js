@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
-import { Plus, Minus, Trash2, ShoppingCart } from 'lucide-react';
+import { Plus, Minus, Trash2, ShoppingCart, Gift, Truck } from 'lucide-react';
 import { toast } from 'react-toastify';
 
 const OrderForm = () => {
@@ -13,14 +13,42 @@ const OrderForm = () => {
     phone: '',
     address: ''
   });
-  const [deliveryFee, setDeliveryFee] = useState(0);
-  const [discountAmount, setDiscountAmount] = useState(0);
+  const [orderTotals, setOrderTotals] = useState({
+    subtotal: 0,
+    delivery_fee: 0,
+    discount_amount: 0,
+    total_amount: 0,
+    discount_applied: false,
+    free_delivery: false
+  });
+  const [pricingRules, setPricingRules] = useState({
+    free_delivery_threshold: 50,
+    discount_threshold: 100,
+    discount_amount: 10,
+    standard_delivery_fee: 5.99
+  });
   const [notes, setNotes] = useState('');
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     fetchProducts();
+    fetchPricingRules();
   }, []);
+
+  useEffect(() => {
+    if (orderItems.length > 0) {
+      calculateOrderTotals();
+    } else {
+      setOrderTotals({
+        subtotal: 0,
+        delivery_fee: 0,
+        discount_amount: 0,
+        total_amount: 0,
+        discount_applied: false,
+        free_delivery: false
+      });
+    }
+  }, [orderItems]);
 
   const fetchProducts = async () => {
     try {
@@ -28,6 +56,29 @@ const OrderForm = () => {
       setProducts(response.data.filter(p => p.stock_quantity > 0));
     } catch (error) {
       toast.error('Failed to fetch products');
+    }
+  };
+
+  const fetchPricingRules = async () => {
+    try {
+      const response = await axios.get('/api/orders/pricing-rules');
+      setPricingRules(response.data);
+    } catch (error) {
+      console.error('Failed to fetch pricing rules');
+    }
+  };
+
+  const calculateOrderTotals = async () => {
+    try {
+      const response = await axios.post('/api/orders/calculate', {
+        order_items: orderItems.map(item => ({
+          product_id: item.product_id,
+          quantity: item.quantity
+        }))
+      });
+      setOrderTotals(response.data);
+    } catch (error) {
+      console.error('Failed to calculate order totals');
     }
   };
 
@@ -82,14 +133,6 @@ const OrderForm = () => {
     setOrderItems(orderItems.filter(item => item.product_id !== productId));
   };
 
-  const calculateSubtotal = () => {
-    return orderItems.reduce((total, item) => total + (item.product.price * item.quantity), 0);
-  };
-
-  const calculateTotal = () => {
-    return calculateSubtotal() + deliveryFee - discountAmount;
-  };
-
   const validateOrder = async () => {
     try {
       const response = await axios.post('/api/orders/validate', {
@@ -137,8 +180,6 @@ const OrderForm = () => {
           product_id: item.product_id,
           quantity: item.quantity
         })),
-        delivery_fee: deliveryFee,
-        discount_amount: discountAmount,
         notes: notes
       };
       
@@ -155,8 +196,6 @@ const OrderForm = () => {
         phone: '',
         address: ''
       });
-      setDeliveryFee(0);
-      setDiscountAmount(0);
       setNotes('');
       
       // Refresh products to update stock
@@ -243,20 +282,57 @@ const OrderForm = () => {
               <div className="pt-4 border-t border-gray-200">
                 <div className="flex justify-between mb-2">
                   <span>Subtotal:</span>
-                  <span>${calculateSubtotal().toFixed(2)}</span>
+                  <span>${orderTotals.subtotal.toFixed(2)}</span>
                 </div>
+                
                 <div className="flex justify-between mb-2">
-                  <span>Delivery Fee:</span>
-                  <span>${deliveryFee.toFixed(2)}</span>
+                  <span className="flex items-center">
+                    <Truck className="w-4 h-4 mr-1" />
+                    Delivery Fee:
+                    {orderTotals.free_delivery && (
+                      <span className="ml-2 text-green-600 text-sm">(FREE)</span>
+                    )}
+                  </span>
+                  <span className={orderTotals.free_delivery ? 'line-through text-gray-400' : ''}>
+                    ${orderTotals.delivery_fee.toFixed(2)}
+                  </span>
                 </div>
-                <div className="flex justify-between mb-2">
-                  <span>Discount:</span>
-                  <span>-${discountAmount.toFixed(2)}</span>
-                </div>
+                
+                {orderTotals.discount_applied && (
+                  <div className="flex justify-between mb-2 text-green-600">
+                    <span className="flex items-center">
+                      <Gift className="w-4 h-4 mr-1" />
+                      Discount:
+                    </span>
+                    <span>-${orderTotals.discount_amount.toFixed(2)}</span>
+                  </div>
+                )}
+                
                 <div className="flex justify-between font-bold text-lg pt-2 border-t border-gray-200">
                   <span>Total:</span>
-                  <span>${calculateTotal().toFixed(2)}</span>
+                  <span>${orderTotals.total_amount.toFixed(2)}</span>
                 </div>
+                
+                {/* Promotional Messages */}
+                {orderTotals.subtotal > 0 && (
+                  <div className="mt-4 text-sm">
+                    {!orderTotals.free_delivery && orderTotals.subtotal < pricingRules.free_delivery_threshold && (
+                      <div className="bg-blue-50 border border-blue-200 rounded-md p-3">
+                        <p className="text-blue-700">
+                          Add ${(pricingRules.free_delivery_threshold - orderTotals.subtotal).toFixed(2)} more for free delivery!
+                        </p>
+                      </div>
+                    )}
+                    
+                    {!orderTotals.discount_applied && orderTotals.subtotal < pricingRules.discount_threshold && (
+                      <div className="bg-green-50 border border-green-200 rounded-md p-3 mt-2">
+                        <p className="text-green-700">
+                          Add ${(pricingRules.discount_threshold - orderTotals.subtotal).toFixed(2)} more for ${pricingRules.discount_amount} discount!
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -317,31 +393,6 @@ const OrderForm = () => {
             rows={3}
             className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
           />
-        </div>
-        
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">Delivery Fee</label>
-            <input
-              type="number"
-              min="0"
-              step="0.01"
-              value={deliveryFee}
-              onChange={(e) => setDeliveryFee(parseFloat(e.target.value) || 0)}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-            />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">Discount Amount</label>
-            <input
-              type="number"
-              min="0"
-              step="0.01"
-              value={discountAmount}
-              onChange={(e) => setDiscountAmount(parseFloat(e.target.value) || 0)}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-            />
-          </div>
         </div>
         
         <div className="mb-6">

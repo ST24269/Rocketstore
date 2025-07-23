@@ -1,64 +1,60 @@
-from flask import Blueprint, request, jsonify, session
-from werkzeug.security import check_password_hash, generate_password_hash
-from models import db, Admin
-from datetime import datetime
+from flask import Blueprint, request, jsonify
+from werkzeug.security import check_password_hash
+from models import Admin
 
 auth_bp = Blueprint('auth', __name__)
 
-@auth_bp.route('/api/auth/login', methods=['POST'])
-def login():
-    """Admin login"""
+@auth_bp.route('/admin/login', methods=['POST'])
+def admin_login():
+    """Admin login endpoint"""
     try:
         data = request.get_json()
-        username = data.get('username')
-        password = data.get('password')
         
-        if not username or not password:
-            return jsonify({'error': 'Username and password required'}), 400
+        if not data or not data.get('username') or not data.get('password'):
+            return jsonify({
+                'success': False,
+                'error': 'Username and password are required'
+            }), 400
         
+        username = data['username']
+        password = data['password']
+        
+        # Find admin user
         admin = Admin.query.filter_by(username=username).first()
         
-        if admin and check_password_hash(admin.password_hash, password):
-            session['admin_id'] = admin.id
+        if not admin:
             return jsonify({
-                'message': 'Login successful',
-                'admin': admin.to_dict()
-            }), 200
-        else:
-            return jsonify({'error': 'Invalid credentials'}), 401
-            
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
-
-@auth_bp.route('/api/auth/logout', methods=['POST'])
-def logout():
-    """Admin logout"""
-    session.pop('admin_id', None)
-    return jsonify({'message': 'Logged out successfully'}), 200
-
-@auth_bp.route('/api/auth/register', methods=['POST'])
-def register():
-    """Register new admin (for initial setup)"""
-    try:
-        data = request.get_json()
+                'success': False,
+                'error': 'Invalid username or password'
+            }), 401
         
-        # Check if admin already exists
-        if Admin.query.count() > 0:
-            return jsonify({'error': 'Admin already exists'}), 400
+        # Check password
+        if not check_password_hash(admin.password_hash, password):
+            return jsonify({
+                'success': False,
+                'error': 'Invalid username or password'
+            }), 401
         
-        admin = Admin(
-            username=data['username'],
-            email=data['email'],
-            password_hash=generate_password_hash(data['password'])
-        )
+        # Check if admin is active
+        if not admin.is_active:
+            return jsonify({
+                'success': False,
+                'error': 'Admin account is deactivated'
+            }), 401
         
-        db.session.add(admin)
-        db.session.commit()
-        
+        # Successful login
         return jsonify({
-            'message': 'Admin created successfully',
-            'admin': admin.to_dict()
-        }), 201
+            'success': True,
+            'message': 'Login successful',
+            'admin': {
+                'id': admin.id,
+                'username': admin.username,
+                'email': admin.email
+            }
+        }), 200
         
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        return jsonify({
+            'success': False,
+            'error': 'Internal server error'
+        }), 500

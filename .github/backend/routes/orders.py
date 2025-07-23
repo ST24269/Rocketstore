@@ -1,11 +1,11 @@
 from flask import Blueprint, request, jsonify
-from models import db, Order, Customer, Product, OrderItem
+from models import db, Product, OrderItem, Customer, Order
 from datetime import datetime, timedelta
-from sqlalchemy import func, desc
+from sqlalchemy import func, desc, or_
 
 orders_bp = Blueprint('orders', __name__)
 
-@orders_bp.route('/api/orders/search', methods=['GET'])
+@orders_bp.route('/orders/search', methods=['GET'])
 def search_orders():
     """Search orders by various criteria"""
     try:
@@ -18,7 +18,7 @@ def search_orders():
         
         if search_term:
             query = query.join(Customer).filter(
-                or_=(
+                or_(
                     Order.order_number.contains(search_term),
                     Customer.email.contains(search_term),
                     Customer.first_name.contains(search_term),
@@ -43,7 +43,7 @@ def search_orders():
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
-@orders_bp.route('/api/orders/customer/<email>', methods=['GET'])
+@orders_bp.route('/orders/customer/<email>', methods=['GET'])
 def get_customer_orders(email):
     """Get orders for a specific customer"""
     try:
@@ -57,14 +57,15 @@ def get_customer_orders(email):
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
-@orders_bp.route('/api/orders/validate', methods=['POST'])
+@orders_bp.route('/orders/validate', methods=['POST'])
 def validate_order():
-    """Validate order before creation"""
+    """Validate order before creation with discount and delivery fee calculation"""
     try:
         data = request.get_json()
         order_items = data.get('order_items', [])
         
         validation_errors = []
+        subtotal = 0
         
         for item in order_items:
             product = Product.query.get(item.get('product_id'))
@@ -89,16 +90,34 @@ def validate_order():
             if quantity > product.max_per_order:
                 validation_errors.append(f"Maximum {product.max_per_order} items allowed for {product.name}")
                 continue
+            
+            subtotal += product.price * quantity
         
         if validation_errors:
-            return jsonify({'valid': False, 'errors': validation_errors}), 400
-        else:
-            return jsonify({'valid': True, 'message': 'Order is valid'})
+            return jsonify({'valid': False, 'errors': validation_errors}), 200
+        
+        # Calculate delivery fee and discount
+        delivery_fee = 0.0 if subtotal >= 50 else 5.99
+        discount_amount = 10.0 if subtotal >= 100 else 0.0
+        total_amount = subtotal + delivery_fee - discount_amount
+        
+        return jsonify({
+            'valid': True, 
+            'message': 'Order is valid',
+            'pricing': {
+                'subtotal': subtotal,
+                'delivery_fee': delivery_fee,
+                'discount_amount': discount_amount,
+                'total_amount': total_amount,
+                'discount_applied': discount_amount > 0,
+                'free_delivery': delivery_fee == 0
+            }
+        })
             
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
-@orders_bp.route('/api/orders/<int:order_id>/receipt', methods=['GET'])
+@orders_bp.route('/orders/<int:order_id>/receipt', methods=['GET'])
 def get_order_receipt(order_id):
     """Get formatted receipt for an order"""
     try:
@@ -126,6 +145,21 @@ def get_order_receipt(order_id):
             })
         
         return jsonify(receipt)
+        
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@orders_bp.route('/orders/pricing-rules', methods=['GET'])
+def get_pricing_rules():
+    """Get current pricing rules for frontend display"""
+    try:
+        rules = {
+            'free_delivery_threshold': 50,
+            'discount_threshold': 100,
+            'discount_amount': 10,
+            'standard_delivery_fee': 5.99
+        }
+        return jsonify(rules)
         
     except Exception as e:
         return jsonify({'error': str(e)}), 500
