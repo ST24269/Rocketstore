@@ -133,6 +133,20 @@ const OrderForm = () => {
     setOrderItems(orderItems.filter(item => item.product_id !== productId));
   };
 
+  const validatePhoneNumber = (phone) => {
+    // Remove any spaces or dashes
+    const cleanPhone = phone.replace(/[\s-]/g, '');
+    // Check if it's exactly 9 digits (NZ mobile numbers)
+    return /^\d{9}$/.test(cleanPhone);
+  };
+
+  const handlePhoneChange = (e) => {
+    const value = e.target.value;
+    // Only allow digits, spaces, and dashes
+    const filteredValue = value.replace(/[^\d\s-]/g, '');
+    setCustomer({...customer, phone: filteredValue});
+  };
+
   const validateOrder = async () => {
     try {
       const response = await axios.post('/api/orders/validate', {
@@ -160,8 +174,13 @@ const OrderForm = () => {
       return;
     }
     
-    if (!customer.first_name || !customer.last_name || !customer.email) {
+    if (!customer.first_name || !customer.last_name || !customer.email || !customer.phone) {
       toast.error('Please fill in all required customer information');
+      return;
+    }
+
+    if (!validatePhoneNumber(customer.phone)) {
+      toast.error('Please enter a valid 9-digit phone number');
       return;
     }
     
@@ -175,7 +194,10 @@ const OrderForm = () => {
       }
       
       const orderData = {
-        customer: customer,
+        customer: {
+          ...customer,
+          phone: `+64${customer.phone.replace(/[\s-]/g, '')}` // Format with +64 prefix
+        },
         order_items: orderItems.map(item => ({
           product_id: item.product_id,
           quantity: item.quantity
@@ -375,13 +397,22 @@ const OrderForm = () => {
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">Phone</label>
-            <input
-              type="tel"
-              value={customer.phone}
-              onChange={(e) => setCustomer({...customer, phone: e.target.value})}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-            />
+            <label className="block text-sm font-medium text-gray-700 mb-2">Phone *</label>
+            <div className="relative">
+              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                <span className="text-gray-500 sm:text-sm">+64</span>
+              </div>
+              <input
+                type="tel"
+                required
+                value={customer.phone}
+                onChange={handlePhoneChange}
+                placeholder="123456789"
+                maxLength="11"
+                className="w-full pl-12 pr-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+              />
+            </div>
+            <p className="text-xs text-gray-500 mt-1">Enter 9-digit phone number (without +64)</p>
           </div>
         </div>
         
