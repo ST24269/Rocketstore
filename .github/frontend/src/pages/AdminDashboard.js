@@ -13,7 +13,7 @@ const AdminDashboard = () => {
   const [loading, setLoading] = useState(true);
   const [dateRange, setDateRange] = useState(30);
   const navigate = useNavigate();
-
+  // Check if admin is logged in and fetch analytics data
   useEffect(() => {
     const admin = localStorage.getItem('admin');
     if (!admin) {
@@ -35,7 +35,7 @@ const AdminDashboard = () => {
           'Content-Type': 'application/json',
         }
       };
-
+      // Fetch analytics data with the selected date range
       const [salesResponse, inventoryResponse, statsResponse, ordersResponse] = await Promise.all([
         axios.get(`/api/analytics/sales?days=${dateRange}`, axiosConfig),
         axios.get('/api/analytics/inventory', axiosConfig),
@@ -77,18 +77,18 @@ const AdminDashboard = () => {
       localStorage.removeItem('admin');
       navigate('/admin/login');
     }
-  };
-
-  const formatDate = (dateString) => {
-    return new Date(dateString).toLocaleDateString('en-US', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit'
-    });
-  };
-
+  };  
+const formatDate = (dateString) => {
+  const date = new Date(dateString + 'Z'); // Add 'Z' to treat as UTC
+  return date.toLocaleDateString('en-US', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true // Ensure 12-hour format with AM/PM
+  });
+};
   const getStatusBadgeClass = (status) => {
     const classes = {
       pending: 'bg-yellow-100 text-yellow-800',

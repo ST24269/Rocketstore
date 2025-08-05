@@ -13,10 +13,10 @@ const AdminLogin = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-
+    // Basic validation
     try {
       const response = await axios.post('/api/admin/login', formData);
-
+      // Assuming the backend returns a success flag and an error message if login fails
       if (response.data.success) {
         localStorage.setItem('admin', 'true');
         toast.success('Login successful!');
@@ -28,7 +28,8 @@ const AdminLogin = () => {
       toast.error(error.response?.data?.error || 'Login failed');
     }
   };
-
+  // Render the login form
+  // Using Tailwind CSS for styling
   return (
     <div className="min-h-screen flex items-center justify-center bg-gray-100">
       <div className="bg-white p-8 rounded-lg shadow-lg max-w-md w-full">
