@@ -17,17 +17,17 @@ app = Flask(__name__)
 load_dotenv()
 app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///rocket_business.db'
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
-app.config['SECRET_KEY'] = os.getenv('SECRET_KEY')
+app.config['SECRET_KEY'] = os.getenv('SECRET_KEY', 'fallback-secret-key-for-development')
+
+# Initialize extensions
+db.init_app(app)
+CORS(app)
 
 # Register blueprints
 app.register_blueprint(auth_bp, url_prefix='/api')
 app.register_blueprint(products_bp, url_prefix='/api')
 app.register_blueprint(orders_bp, url_prefix='/api')
 app.register_blueprint(analytics_bp, url_prefix='/api')
-
-# Initialize extensions
-db.init_app(app)
-CORS(app)
 
 # Create tables
 with app.app_context():
@@ -98,8 +98,21 @@ def create_order():
     try:
         data = request.get_json()
         
+        if not data:
+            return jsonify({'error': 'No data provided'}), 400
+        
+        # Validate required fields
+        if 'customer' not in data or 'order_items' not in data:
+            return jsonify({'error': 'Missing required fields: customer and order_items'}), 400
+        
         # Create or get customer
         customer_data = data['customer']
+        required_customer_fields = ['email', 'first_name', 'last_name']
+        
+        for field in required_customer_fields:
+            if field not in customer_data or not customer_data[field]:
+                return jsonify({'error': f'Missing required customer field: {field}'}), 400
+        
         customer = Customer.query.filter_by(email=customer_data['email']).first()
         
         if not customer:
@@ -117,8 +130,14 @@ def create_order():
         subtotal = 0
         order_items_data = data['order_items']
         
+        if not order_items_data:
+            return jsonify({'error': 'Order must contain at least one item'}), 400
+        
         # Validate items and calculate subtotal
         for item_data in order_items_data:
+            if 'product_id' not in item_data or 'quantity' not in item_data:
+                return jsonify({'error': 'Missing product_id or quantity in order item'}), 400
+            
             product = Product.query.get(item_data['product_id'])
             if not product:
                 return jsonify({'error': f"Product {item_data['product_id']} not found"}), 400
@@ -126,7 +145,10 @@ def create_order():
             if not product.is_active:
                 return jsonify({'error': f"{product.name} is no longer available"}), 400
             
-            quantity = int(item_data['quantity'])
+            try:
+                quantity = int(item_data['quantity'])
+            except (ValueError, TypeError):
+                return jsonify({'error': f"Invalid quantity for product {product.name}"}), 400
             
             # Validate quantity
             if quantity <= 0:
@@ -186,24 +208,46 @@ def create_order():
         
     except Exception as e:
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        print(f"Order creation error: {str(e)}")
+        return jsonify({'error': 'Failed to create order. Please try again.'}), 500
 
 @app.route('/api/orders/calculate', methods=['POST'])
 def calculate_order_total():
     """Calculate order totals for frontend preview (before actual order creation)"""
     try:
         data = request.get_json()
+        
+        if not data:
+            return jsonify({'error': 'No data provided'}), 400
+        
         order_items_data = data.get('order_items', [])
+        
+        if not order_items_data:
+            return jsonify({
+                'subtotal': 0,
+                'delivery_fee': 5.99,
+                'discount_amount': 0,
+                'total_amount': 5.99,
+                'discount_applied': False,
+                'free_delivery': False
+            })
         
         # Calculate subtotal
         subtotal = 0
         for item_data in order_items_data:
+            if 'product_id' not in item_data or 'quantity' not in item_data:
+                continue
+                
             product = Product.query.get(item_data['product_id'])
             if not product:
                 return jsonify({'error': f"Product {item_data['product_id']} not found"}), 400
             
-            quantity = int(item_data['quantity'])
-            subtotal += product.price * quantity
+            try:
+                quantity = int(item_data['quantity'])
+                if quantity > 0:
+                    subtotal += product.price * quantity
+            except (ValueError, TypeError):
+                continue
         
         # Calculate fees and discounts
         delivery_fee = calculate_delivery_fee(subtotal)
@@ -211,16 +255,17 @@ def calculate_order_total():
         total_amount = subtotal + delivery_fee - discount_amount
         
         return jsonify({
-            'subtotal': subtotal,
-            'delivery_fee': delivery_fee,
-            'discount_amount': discount_amount,
-            'total_amount': total_amount,
+            'subtotal': round(subtotal, 2),
+            'delivery_fee': round(delivery_fee, 2),
+            'discount_amount': round(discount_amount, 2),
+            'total_amount': round(total_amount, 2),
             'discount_applied': discount_amount > 0,
             'free_delivery': delivery_fee == 0
         })
         
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        print(f"Order calculation error: {str(e)}")
+        return jsonify({'error': 'Failed to calculate order total'}), 500
 
 @app.route('/api/orders', methods=['GET'])
 def get_orders():
@@ -229,7 +274,8 @@ def get_orders():
         orders = Order.query.order_by(Order.created_at.desc()).all()
         return jsonify([order.to_dict() for order in orders])
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        print(f"Get orders error: {str(e)}")
+        return jsonify({'error': 'Failed to fetch orders'}), 500
 
 @app.route('/api/orders/<int:order_id>', methods=['GET'])
 def get_order(order_id):
@@ -238,7 +284,8 @@ def get_order(order_id):
         order = Order.query.get_or_404(order_id)
         return jsonify(order.to_dict())
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        print(f"Get order error: {str(e)}")
+        return jsonify({'error': 'Failed to fetch order'}), 500
 
 @app.route('/api/orders/<int:order_id>/cancel', methods=['PUT'])
 def cancel_order(order_id):
@@ -264,7 +311,8 @@ def cancel_order(order_id):
         
     except Exception as e:
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        print(f"Cancel order error: {str(e)}")
+        return jsonify({'error': 'Failed to cancel order'}), 500
 
 @app.route('/api/orders/<int:order_id>/status', methods=['PUT'])
 def update_order_status(order_id):
@@ -272,6 +320,9 @@ def update_order_status(order_id):
     try:
         order = Order.query.get_or_404(order_id)
         data = request.get_json()
+        
+        if not data or 'status' not in data:
+            return jsonify({'error': 'Status is required'}), 400
         
         new_status = data.get('status')
         valid_statuses = ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled']
@@ -287,7 +338,9 @@ def update_order_status(order_id):
         return jsonify(order.to_dict())
         
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        db.session.rollback()
+        print(f"Update order status error: {str(e)}")
+        return jsonify({'error': 'Failed to update order status'}), 500
 
 @app.route('/api/dashboard/stats', methods=['GET'])
 def get_dashboard_stats():
@@ -298,14 +351,23 @@ def get_dashboard_stats():
             'total_products': Product.query.filter_by(is_active=True).count(),
             'total_orders': Order.query.count(),
             'pending_orders': Order.query.filter_by(status='pending').count(),
-            'total_revenue': db.session.query(db.func.sum(Order.total_amount)).filter(Order.status != 'cancelled').scalar() or 0,
+            'total_revenue': float(db.session.query(db.func.sum(Order.total_amount)).filter(Order.status != 'cancelled').scalar() or 0),
             'low_stock_products': Product.query.filter(Product.stock_quantity < 10, Product.is_active == True).count()
         }
         
         return jsonify(stats)
     except Exception as e:
         print("Error fetching dashboard stats:", str(e))
-        return jsonify({'error': str(e)}), 500
+        return jsonify({'error': 'Failed to fetch dashboard statistics'}), 500
+
+@app.errorhandler(404)
+def not_found(error):
+    return jsonify({'error': 'Endpoint not found'}), 404
+
+@app.errorhandler(500)
+def internal_error(error):
+    db.session.rollback()
+    return jsonify({'error': 'Internal server error'}), 500
 
 if __name__ == '__main__':
     app.run(debug=True, port=5000)
