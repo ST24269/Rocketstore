@@ -13,7 +13,7 @@ def check_admin_auth():
 def get_sales_analytics():
     """Get sales analytics data"""
     try:
-        # Optional: Remove this check if you want sales data to be accessible without auth
+        # Optional: Remove this check if I want sales data to be accessible without auth
         # if not check_admin_auth():
         #     return jsonify({'error': 'Unauthorized'}), 401
             
@@ -126,7 +126,7 @@ def get_sales_analytics():
 def get_inventory_analytics():
     """Get inventory analytics"""
     try:
-        # Optional: Remove this check if you want inventory data to be accessible without auth
+        # Optional... Remove this check if I want inventory data to be accessible without auth
         # if not check_admin_auth():
         #     return jsonify({'error': 'Unauthorized'}), 401
             

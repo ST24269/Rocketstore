@@ -1,13 +1,18 @@
 from flask import Blueprint, request, jsonify, session
-from models import db, Product
+from models import db, Product, OrderItem, Customer, Order
 from sqlalchemy import func, or_
 
 products_bp = Blueprint('products', __name__)
 
 def check_admin_auth():
     """Check if admin is authenticated"""
-    return True
-    return 'admin_id' in session
+    admin_id = session.get('admin_id')
+    if admin_id:
+        print(f"Admin authenticated: {admin_id}")
+        return True
+    else:
+        print("Admin not authenticated - no admin_id in session")
+        return False
 
 @products_bp.route('/products', methods=['GET'])
 def get_products():
@@ -124,7 +129,7 @@ def get_product(product_id):
 def create_product():
     """Create a new product (admin only)"""
     try:
-        print(f"Session data: {session}")  # Debug session
+        print(f"Session data: {dict(session)}")  # Debug session
         print(f"Admin authenticated: {check_admin_auth()}")  # Debug auth
         
         if not check_admin_auth():
@@ -173,7 +178,7 @@ def create_product():
 def update_product(product_id):
     """Update a product (admin only)"""
     try:
-        print(f"Session data: {session}")  # Debug session
+        print(f"Session data: {dict(session)}")  # Debug session
         
         if not check_admin_auth():
             return jsonify({'error': 'Unauthorized - Please login as admin'}), 401

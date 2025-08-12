@@ -1,4 +1,4 @@
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, request, jsonify, session
 from werkzeug.security import check_password_hash
 from models import Admin
 
@@ -42,6 +42,10 @@ def admin_login():
                 'error': 'Admin account is deactivated'
             }), 401
         
+        # Store session info
+        session['admin_id'] = admin.id
+        session['admin_username'] = admin.username
+        
         # Successful login
         return jsonify({
             'success': True,
@@ -54,7 +58,45 @@ def admin_login():
         }), 200
         
     except Exception as e:
+        print(f"Login error: {str(e)}")
         return jsonify({
             'success': False,
             'error': 'Internal server error'
         }), 500
+
+@auth_bp.route('/auth/logout', methods=['POST'])
+def admin_logout():
+    """Admin logout endpoint"""
+    try:
+        session.clear()
+        return jsonify({
+            'success': True,
+            'message': 'Logout successful'
+        }), 200
+    except Exception as e:
+        print(f"Logout error: {str(e)}")
+        return jsonify({
+            'success': False,
+            'error': 'Internal server error'
+        }), 500
+
+@auth_bp.route('/auth/check', methods=['GET'])
+def check_auth():
+    """Check if admin is authenticated"""
+    try:
+        if 'admin_id' in session:
+            admin = Admin.query.get(session['admin_id'])
+            if admin and admin.is_active:
+                return jsonify({
+                    'authenticated': True,
+                    'admin': {
+                        'id': admin.id,
+                        'username': admin.username,
+                        'email': admin.email
+                    }
+                }), 200
+        
+        return jsonify({'authenticated': False}), 401
+    except Exception as e:
+        print(f"Auth check error: {str(e)}")
+        return jsonify({'authenticated': False}), 500

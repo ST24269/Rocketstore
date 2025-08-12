@@ -31,7 +31,8 @@ class Product(db.Model):
             'image_url': self.image_url,
             'max_per_order': self.max_per_order,
             'is_active': self.is_active,
-            'created_at': self.created_at.isoformat()
+            # FIXED: Add 'Z' to indicate UTC timezone
+            'created_at': self.created_at.isoformat() + 'Z' if self.created_at else None
         }
 
 class Customer(db.Model):
@@ -55,7 +56,8 @@ class Customer(db.Model):
             'last_name': self.last_name,
             'phone': self.phone,
             'address': self.address,
-            'created_at': self.created_at.isoformat()
+            # FIXED: Add 'Z' to indicate UTC timezone
+            'created_at': self.created_at.isoformat() + 'Z' if self.created_at else None
         }
 
 class Order(db.Model):
@@ -92,8 +94,9 @@ class Order(db.Model):
             'delivery_fee': self.delivery_fee,
             'total_amount': self.total_amount,
             'notes': self.notes,
-            'created_at': self.created_at.isoformat(),
-            'updated_at': self.updated_at.isoformat(),
+            # FIXED: Add 'Z' to indicate UTC timezone
+            'created_at': self.created_at.isoformat() + 'Z' if self.created_at else None,
+            'updated_at': self.updated_at.isoformat() + 'Z' if self.updated_at else None,
             'order_items': [item.to_dict() for item in self.order_items]
         }
 
@@ -132,5 +135,6 @@ class Admin(db.Model):
             'username': self.username,
             'email': self.email,
             'is_active': self.is_active,
-            'created_at': self.created_at.isoformat()
+            # FIXED: Add 'Z' to indicate UTC timezone
+            'created_at': self.created_at.isoformat() + 'Z' if self.created_at else None
         }
