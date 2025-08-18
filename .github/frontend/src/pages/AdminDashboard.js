@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, LineChart, Line } from 'recharts';
 import { DollarSign, Package, ShoppingCart, TrendingUp, AlertTriangle } from 'lucide-react';
@@ -13,18 +13,9 @@ const AdminDashboard = () => {
   const [loading, setLoading] = useState(true);
   const [dateRange, setDateRange] = useState(30);
   const navigate = useNavigate();
-  // Check if admin is logged in and fetch analytics data
-  useEffect(() => {
-    const admin = localStorage.getItem('admin');
-    if (!admin) {
-      navigate('/admin/login');
-      return;
-    }
-    
-    fetchAnalytics();
-  }, [dateRange, navigate]);
 
-  const fetchAnalytics = async () => {
+  // Use useCallback to prevent infinite re-renders
+  const fetchAnalytics = useCallback(async () => {
     try {
       setLoading(true);
       
@@ -35,6 +26,7 @@ const AdminDashboard = () => {
           'Content-Type': 'application/json',
         }
       };
+      
       // Fetch analytics data with the selected date range
       const [salesResponse, inventoryResponse, statsResponse, ordersResponse] = await Promise.all([
         axios.get(`/api/analytics/sales?days=${dateRange}`, axiosConfig),
@@ -64,7 +56,18 @@ const AdminDashboard = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, [dateRange, navigate]);
+
+  // Check if admin is logged in and fetch analytics data
+  useEffect(() => {
+    const admin = localStorage.getItem('admin');
+    if (!admin) {
+      navigate('/admin/login');
+      return;
+    }
+    
+    fetchAnalytics();
+  }, [fetchAnalytics, navigate]);
 
   const handleLogout = async () => {
     try {
@@ -77,18 +80,21 @@ const AdminDashboard = () => {
       localStorage.removeItem('admin');
       navigate('/admin/login');
     }
-  };  
+  };
+
 const formatDate = (dateString) => {
-  const date = new Date(dateString + 'Z'); // Add 'Z' to treat as UTC
-  return date.toLocaleDateString('en-US', {
+  const date = new Date(dateString);
+  return date.toLocaleString('en-US', {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
-    hour12: true // Ensure 12-hour format with AM/PM
+    hour12: true,
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone
   });
 };
+
   const getStatusBadgeClass = (status) => {
     const classes = {
       pending: 'bg-yellow-100 text-yellow-800',

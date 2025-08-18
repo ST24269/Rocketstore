@@ -2,10 +2,11 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { Plus, Minus, Trash2, ShoppingCart, Gift, Truck } from 'lucide-react';
 import { toast } from 'react-toastify';
+import { useCart } from './CartContext';
+import { useCallback } from 'react';
 
 const OrderForm = () => {
   const [products, setProducts] = useState([]);
-  const [orderItems, setOrderItems] = useState([]);
   const [customer, setCustomer] = useState({
     first_name: '',
     last_name: '',
@@ -30,13 +31,15 @@ const OrderForm = () => {
   const [notes, setNotes] = useState('');
   const [loading, setLoading] = useState(false);
 
+const { cartItems, updateQuantity, removeFromCart, clearCart, getOrderItems, addToCart } = useCart();
+
   useEffect(() => {
     fetchProducts();
     fetchPricingRules();
   }, []);
 
   useEffect(() => {
-    if (orderItems.length > 0) {
+    if (cartItems.length > 0) {
       calculateOrderTotals();
     } else {
       setOrderTotals({
@@ -48,7 +51,7 @@ const OrderForm = () => {
         free_delivery: false
       });
     }
-  }, [orderItems]);
+  }, [cartItems]);
 
   const fetchProducts = async () => {
     try {
@@ -68,76 +71,88 @@ const OrderForm = () => {
     }
   };
 
-  const calculateOrderTotals = async () => {
-    try {
-      const response = await axios.post('/api/orders/calculate', {
-        order_items: orderItems.map(item => ({
-          product_id: item.product_id,
-          quantity: item.quantity
-        }))
+const calculateOrderTotals = useCallback(async () => {
+  try {
+    const orderItems = getOrderItems();
+    
+    if (!orderItems.length) {
+      setOrderTotals({
+        subtotal: 0,
+        delivery_fee: 0,
+        discount_amount: 0,
+        total_amount: 0,
+        discount_applied: false,
+        free_delivery: false
       });
-      setOrderTotals(response.data);
-    } catch (error) {
-      console.error('Failed to calculate order totals');
+      return;
     }
-  };
 
-  const addToOrder = (product) => {
-    const existingItem = orderItems.find(item => item.product_id === product.id);
+    const response = await axios.post('/api/orders/calculate', { order_items: orderItems });
+    setOrderTotals(response.data);
+  } catch (error) {
+    console.error('Failed to calculate order totals');
+    toast.error('Failed to calculate totals');
     
-    if (existingItem) {
-      if (existingItem.quantity < product.max_per_order && existingItem.quantity < product.stock_quantity) {
-        setOrderItems(orderItems.map(item =>
-          item.product_id === product.id
-            ? { ...item, quantity: item.quantity + 1 }
-            : item
-        ));
-      } else {
-        toast.warning(`Maximum ${product.max_per_order} items allowed for ${product.name}`);
-      }
+    // Fallback calculation
+    const subtotal = cartItems.reduce((sum, item) => sum + (item.product.price * item.quantity), 0);
+    const freeDelivery = subtotal >= pricingRules.free_delivery_threshold;
+    const discountApplied = subtotal >= pricingRules.discount_threshold;
+    
+    setOrderTotals({
+      subtotal,
+      delivery_fee: freeDelivery ? 0 : pricingRules.standard_delivery_fee,
+      discount_amount: discountApplied ? pricingRules.discount_amount : 0,
+      total_amount: subtotal + 
+                   (freeDelivery ? 0 : pricingRules.standard_delivery_fee) - 
+                   (discountApplied ? pricingRules.discount_amount : 0),
+      discount_applied: discountApplied,
+      free_delivery: freeDelivery
+    });
+  }
+}, [cartItems, getOrderItems, pricingRules, setOrderTotals]);
+
+// Single useEffect for cart changes
+useEffect(() => {
+  if (cartItems.length > 0) {
+    calculateOrderTotals();
+  } else {
+    setOrderTotals({
+      subtotal: 0,
+      delivery_fee: 0,
+      discount_amount: 0,
+      total_amount: 0,
+      discount_applied: false,
+      free_delivery: false
+    });
+  }
+}, [cartItems, calculateOrderTotals]);
+const addToOrder = (product) => {
+  const existingItem = cartItems.find(item => item.product_id === product.id);
+  
+  if (existingItem) {
+    if (existingItem.quantity < product.max_per_order && existingItem.quantity < product.stock_quantity) {
+      updateQuantity(product.id, existingItem.quantity + 1);
     } else {
-      setOrderItems([...orderItems, {
-        product_id: product.id,
-        product: product,
-        quantity: 1
-      }]);
-    }
-  };
-
-  const updateQuantity = (productId, newQuantity) => {
-    const product = products.find(p => p.id === productId);
-    
-    if (newQuantity === 0) {
-      removeFromOrder(productId);
-      return;
-    }
-    
-    if (newQuantity > product.max_per_order) {
       toast.warning(`Maximum ${product.max_per_order} items allowed for ${product.name}`);
-      return;
     }
-    
-    if (newQuantity > product.stock_quantity) {
-      toast.warning(`Only ${product.stock_quantity} items available for ${product.name}`);
-      return;
-    }
-    
-    setOrderItems(orderItems.map(item =>
-      item.product_id === productId
-        ? { ...item, quantity: newQuantity }
-        : item
-    ));
-  };
+  } else {
+    addToCart(product, 1); // ✅ Now using the destructured function
+  }
+};
 
-  const removeFromOrder = (productId) => {
-    setOrderItems(orderItems.filter(item => item.product_id !== productId));
+  const handleQuantityUpdate = (productId, newQuantity) => {
+    if (newQuantity === 0) {
+      removeFromCart(productId);
+      return;
+    }
+    updateQuantity(productId, newQuantity);
   };
 
   const validatePhoneNumber = (phone) => {
     // Remove any spaces or dashes
     const cleanPhone = phone.replace(/[\s-]/g, '');
-    // Check if it's exactly 9 digits (NZ mobile numbers)
-    return /^\d{9}$/.test(cleanPhone);
+    // Check if it's exactly 10 digits (NZ mobile numbers)
+    return /^\d{9,11}$/.test(cleanPhone);
   };
 
   const handlePhoneChange = (e) => {
@@ -150,10 +165,7 @@ const OrderForm = () => {
   const validateOrder = async () => {
     try {
       const response = await axios.post('/api/orders/validate', {
-        order_items: orderItems.map(item => ({
-          product_id: item.product_id,
-          quantity: item.quantity
-        }))
+        order_items: getOrderItems()
       });
       return response.data.valid;
     } catch (error) {
@@ -169,7 +181,7 @@ const OrderForm = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     
-    if (orderItems.length === 0) {
+    if (cartItems.length === 0) {
       toast.error('Please add at least one item to your order');
       return;
     }
@@ -180,7 +192,7 @@ const OrderForm = () => {
     }
 
     if (!validatePhoneNumber(customer.phone)) {
-      toast.error('Please enter a valid 9-digit phone number');
+      toast.error('Please enter a valid 10-digit phone number');
       return;
     }
     
@@ -198,10 +210,7 @@ const OrderForm = () => {
           ...customer,
           phone: `+64${customer.phone.replace(/[\s-]/g, '')}` // Format with +64 prefix
         },
-        order_items: orderItems.map(item => ({
-          product_id: item.product_id,
-          quantity: item.quantity
-        })),
+        order_items: getOrderItems(),
         notes: notes
       };
       
@@ -209,8 +218,8 @@ const OrderForm = () => {
       
       toast.success(`Order ${response.data.order_number} created successfully!`);
       
-      // Reset form
-      setOrderItems([]);
+      // Reset form and clear cart
+      clearCart();
       setCustomer({
         first_name: '',
         last_name: '',
@@ -261,14 +270,14 @@ const OrderForm = () => {
         <div className="bg-white p-6 rounded-lg shadow-md">
           <h3 className="text-xl font-semibold mb-4">Order Summary</h3>
           
-          {orderItems.length === 0 ? (
+          {cartItems.length === 0 ? (
             <div className="text-center py-8">
               <ShoppingCart className="w-12 h-12 text-gray-400 mx-auto mb-4" />
               <p className="text-gray-500">No items in order</p>
             </div>
           ) : (
             <div className="space-y-4">
-              {orderItems.map(item => (
+              {cartItems.map(item => (
                 <div key={item.product_id} className="flex items-center justify-between p-4 border border-gray-200 rounded-lg">
                   <div className="flex-1">
                     <h4 className="font-medium">{item.product.name}</h4>
@@ -276,20 +285,20 @@ const OrderForm = () => {
                   </div>
                   <div className="flex items-center space-x-2">
                     <button
-                      onClick={() => updateQuantity(item.product_id, item.quantity - 1)}
+                      onClick={() => handleQuantityUpdate(item.product_id, item.quantity - 1)}
                       className="p-1 bg-gray-200 rounded-md hover:bg-gray-300"
                     >
                       <Minus className="w-4 h-4" />
                     </button>
                     <span className="w-8 text-center">{item.quantity}</span>
                     <button
-                      onClick={() => updateQuantity(item.product_id, item.quantity + 1)}
+                      onClick={() => handleQuantityUpdate(item.product_id, item.quantity + 1)}
                       className="p-1 bg-gray-200 rounded-md hover:bg-gray-300"
                     >
                       <Plus className="w-4 h-4" />
                     </button>
                     <button
-                      onClick={() => removeFromOrder(item.product_id)}
+                      onClick={() => removeFromCart(item.product_id)}
                       className="p-1 bg-red-200 text-red-600 rounded-md hover:bg-red-300"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -407,12 +416,12 @@ const OrderForm = () => {
                 required
                 value={customer.phone}
                 onChange={handlePhoneChange}
-                placeholder="123456789"
+                placeholder="1234567890"
                 maxLength="11"
                 className="w-full pl-12 pr-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
               />
             </div>
-            <p className="text-xs text-gray-500 mt-1">Enter 9-digit phone number (without +64)</p>
+            <p className="text-xs text-gray-500 mt-1">Enter 9 to 11 -digit phone number (without +64)</p>
           </div>
         </div>
         
@@ -439,9 +448,9 @@ const OrderForm = () => {
         
         <button
           type="submit"
-          disabled={loading || orderItems.length === 0}
+          disabled={loading || cartItems.length === 0}
           className={`w-full py-3 px-4 rounded-md font-medium transition-colors ${
-            loading || orderItems.length === 0
+            loading || cartItems.length === 0
               ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
               : 'bg-blue-600 text-white hover:bg-blue-700 focus:ring-2 focus:ring-blue-500 focus:ring-offset-2'
           }`}

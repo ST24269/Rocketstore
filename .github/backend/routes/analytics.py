@@ -1,121 +1,90 @@
 from flask import Blueprint, request, jsonify, session
-from models import db, Order, Product, OrderItem, Customer
-from sqlalchemy import func, desc, extract
+from models import db, Product, Order, OrderItem, Customer
 from datetime import datetime, timedelta
+from sqlalchemy import func, desc
 
 analytics_bp = Blueprint('analytics', __name__)
 
 def check_admin_auth():
     """Check if admin is authenticated"""
-    return 'admin_id' in session
+    admin_id = session.get('admin_id')
+    if admin_id:
+        print(f"Admin authenticated: {admin_id}")
+        return True
+    else:
+        print("Admin not authenticated - no admin_id in session")
+        return False
 
 @analytics_bp.route('/analytics/sales', methods=['GET'])
 def get_sales_analytics():
     """Get sales analytics data"""
     try:
-        # Optional: Remove this check if I want sales data to be accessible without auth
-        # if not check_admin_auth():
-        #     return jsonify({'error': 'Unauthorized'}), 401
-            
-        # Get date range from query params with validation
-        try:
-            days = int(request.args.get('days', 30))
-            if days <= 0:
-                days = 30
-        except (ValueError, TypeError):
-            days = 30
-            
-        start_date = datetime.now() - timedelta(days=days)
+        if not check_admin_auth():
+            return jsonify({'error': 'Unauthorized - Please login as admin'}), 401
         
-        # Total sales with proper null handling
-        total_sales_result = db.session.query(func.sum(Order.total_amount)).filter(
-            Order.status != 'cancelled',
-            Order.created_at >= start_date
+        days = int(request.args.get('days', 30))
+        start_date = datetime.utcnow() - timedelta(days=days)
+        
+        # Total sales in the period
+        total_sales_query = db.session.query(func.sum(Order.total_amount)).filter(
+            Order.created_at >= start_date,
+            Order.status != 'cancelled'
         ).scalar()
-        total_sales = float(total_sales_result) if total_sales_result else 0.0
+        total_sales = float(total_sales_query or 0)
         
-        # Orders count
+        # Number of orders in the period
         orders_count = Order.query.filter(
-            Order.status != 'cancelled',
-            Order.created_at >= start_date
+            Order.created_at >= start_date,
+            Order.status != 'cancelled'
         ).count()
         
-        # Top selling products with proper joins and error handling
-        top_products_query = db.session.query(
-            Product.name,
-            func.sum(OrderItem.quantity).label('total_sold'),
-            func.sum(OrderItem.total_price).label('total_revenue')
-        ).select_from(Product).join(OrderItem).join(Order).filter(
-            Order.status != 'cancelled',
-            Order.created_at >= start_date
-        ).group_by(Product.id, Product.name).order_by(desc('total_sold')).limit(5)
+        # Average order value
+        average_order_value = total_sales / orders_count if orders_count > 0 else 0
         
-        top_products = top_products_query.all()
-        
-        # Sales by day - Generate data for all days in range
-        # Use strftime for better database compatibility
-        daily_sales_query = db.session.query(
-            func.strftime('%Y-%m-%d', Order.created_at).label('date'),
-            func.sum(Order.total_amount).label('sales'),
-            func.count(Order.id).label('orders')
-        ).filter(
-            Order.status != 'cancelled',
-            Order.created_at >= start_date
-        ).group_by(func.strftime('%Y-%m-%d', Order.created_at)).all()
-        
-        print(f"Daily sales query returned {len(daily_sales_query)} results")
-        
-        # Create a dictionary of existing sales data
-        sales_dict = {}
-        for sale in daily_sales_query:
-            if sale[0]:  # Ensure date is not None
-                try:
-                    # Convert string date back to date object for comparison
-                    date_obj = datetime.strptime(sale[0], '%Y-%m-%d').date()
-                    sales_dict[date_obj] = sale
-                    print(f"Added sales data for {date_obj}: {sale[1]} sales, {sale[2]} orders")
-                except ValueError as e:
-                    print(f"Error parsing date {sale[0]}: {e}")
-                    continue
-        
-        # Generate complete daily sales data including days with no sales
+        # Daily sales data for chart
         daily_sales = []
-        current_date = start_date.date()
-        end_date = datetime.now().date()
+        for i in range(days):
+            day_start = start_date + timedelta(days=i)
+            day_end = day_start + timedelta(days=1)
+            
+            day_sales = db.session.query(func.sum(Order.total_amount)).filter(
+                Order.created_at >= day_start,
+                Order.created_at < day_end,
+                Order.status != 'cancelled'
+            ).scalar()
+            
+            daily_sales.append({
+                'date': day_start.strftime('%Y-%m-%d'),
+                'sales': float(day_sales or 0)
+            })
         
-        while current_date <= end_date:
-            if current_date in sales_dict:
-                sale = sales_dict[current_date]
-                daily_sales.append({
-                    'date': current_date.isoformat(),
-                    'sales': float(sale[1]) if sale[1] else 0.0,
-                    'orders': int(sale[2]) if sale[2] else 0
-                })
-            else:
-                daily_sales.append({
-                    'date': current_date.isoformat(),
-                    'sales': 0.0,
-                    'orders': 0
-                })
-            current_date += timedelta(days=1)
+        # Top selling products
+        top_products = db.session.query(
+            Product.name,
+            func.sum(OrderItem.quantity).label('quantity_sold'),
+            func.sum(OrderItem.total_price).label('revenue')
+        ).join(OrderItem).join(Order).filter(
+            Order.created_at >= start_date,
+            Order.status != 'cancelled'
+        ).group_by(Product.id, Product.name).order_by(
+            func.sum(OrderItem.quantity).desc()
+        ).limit(10).all()
         
-        print(f"Generated {len(daily_sales)} daily sales entries")
-        
-        # Calculate average order value safely
-        average_order_value = float(total_sales / orders_count) if orders_count > 0 else 0.0
+        top_products_data = [
+            {
+                'name': product.name,
+                'quantity_sold': int(product.quantity_sold),
+                'revenue': float(product.revenue)
+            }
+            for product in top_products
+        ]
         
         return jsonify({
             'total_sales': total_sales,
             'orders_count': orders_count,
-            'average_order_value': round(average_order_value, 2),
-            'top_products': [
-                {
-                    'name': product[0],
-                    'quantity_sold': int(product[1]) if product[1] else 0,
-                    'revenue': float(product[2]) if product[2] else 0.0
-                } for product in top_products
-            ],
-            'daily_sales': daily_sales
+            'average_order_value': average_order_value,
+            'daily_sales': daily_sales,
+            'top_products': top_products_data
         })
         
     except Exception as e:
@@ -124,144 +93,104 @@ def get_sales_analytics():
 
 @analytics_bp.route('/analytics/inventory', methods=['GET'])
 def get_inventory_analytics():
-    """Get inventory analytics"""
+    """Get inventory analytics data"""
     try:
-        # Optional... Remove this check if I want inventory data to be accessible without auth
-        # if not check_admin_auth():
-        #     return jsonify({'error': 'Unauthorized'}), 401
-            
-        # Get threshold with validation
-        try:
-            low_stock_threshold = int(request.args.get('threshold', 10))
-            if low_stock_threshold < 0:
-                low_stock_threshold = 10
-        except (ValueError, TypeError):
-            low_stock_threshold = 10
-            
-        # Low stock products
+        if not check_admin_auth():
+            return jsonify({'error': 'Unauthorized - Please login as admin'}), 401
+        
+        # Total inventory value
+        total_inventory_value = db.session.query(
+            func.sum(Product.price * Product.stock_quantity)
+        ).filter(Product.is_active == True).scalar()
+        
+        # Low stock products (less than 10 items)
         low_stock_products = Product.query.filter(
-            Product.stock_quantity <= low_stock_threshold,
+            Product.stock_quantity < 10,
             Product.is_active == True
         ).all()
         
         # Out of stock products
-        out_of_stock = Product.query.filter(
-            Product.stock_quantity <= 0,
+        out_of_stock_count = Product.query.filter(
+            Product.stock_quantity == 0,
             Product.is_active == True
         ).count()
         
-        # Total inventory value with null handling
-        inventory_value_result = db.session.query(
-            func.sum(Product.price * Product.stock_quantity)
-        ).filter(Product.is_active == True).scalar()
-        inventory_value = float(inventory_value_result) if inventory_value_result else 0.0
+        # Category breakdown
+        category_breakdown = db.session.query(
+            Product.category,
+            func.count(Product.id).label('product_count'),
+            func.sum(Product.stock_quantity).label('total_stock'),
+            func.sum(Product.price * Product.stock_quantity).label('category_value')
+        ).filter(Product.is_active == True).group_by(Product.category).all()
         
-        # Safely convert products to dict
-        low_stock_products_data = []
-        for product in low_stock_products:
-            try:
-                product_dict = product.to_dict()
-                low_stock_products_data.append(product_dict)
-            except Exception as e:
-                print(f"Error converting product {product.id} to dict: {str(e)}")
-                # Fallback basic product info
-                low_stock_products_data.append({
-                    'id': product.id,
-                    'name': product.name,
-                    'stock_quantity': product.stock_quantity,
-                    'price': float(product.price)
-                })
+        category_data = [
+            {
+                'category': cat.category or 'accessories',
+                'product_count': int(cat.product_count),
+                'total_stock': int(cat.total_stock or 0),
+                'category_value': float(cat.category_value or 0)
+            }
+            for cat in category_breakdown
+        ]
         
         return jsonify({
-            'low_stock_products': low_stock_products_data,
-            'out_of_stock_count': out_of_stock,
-            'total_inventory_value': round(inventory_value, 2),
-            'low_stock_count': len(low_stock_products)
+            'total_inventory_value': float(total_inventory_value or 0),
+            'low_stock_products': [product.to_dict() for product in low_stock_products],
+            'out_of_stock_count': out_of_stock_count,
+            'category_breakdown': category_data
         })
         
     except Exception as e:
         print(f"Inventory analytics error: {str(e)}")
         return jsonify({'error': 'Failed to fetch inventory analytics'}), 500
 
-@analytics_bp.route('/analytics/recent-orders', methods=['GET'])
-def get_recent_orders():
-    """Get recent orders for dashboard"""
+@analytics_bp.route('/analytics/customers', methods=['GET'])
+def get_customer_analytics():
+    """Get customer analytics data"""
     try:
-        # if not check_admin_auth():
-        #     return jsonify({'error': 'Unauthorized'}), 401
-            
-        # Get limit with validation
-        try:
-            limit = int(request.args.get('limit', 10))
-            if limit <= 0 or limit > 100:  # Set reasonable bounds
-                limit = 10
-        except (ValueError, TypeError):
-            limit = 10
+        if not check_admin_auth():
+            return jsonify({'error': 'Unauthorized - Please login as admin'}), 401
         
-        recent_orders = Order.query.order_by(Order.created_at.desc()).limit(limit).all()
+        days = int(request.args.get('days', 30))
+        start_date = datetime.utcnow() - timedelta(days=days)
         
-        # Safely convert orders to dict
-        orders_data = []
-        for order in recent_orders:
-            try:
-                order_dict = order.to_dict()
-                orders_data.append(order_dict)
-            except Exception as e:
-                print(f"Error converting order {order.id} to dict: {str(e)}")
-                # Fallback basic order info
-                orders_data.append({
-                    'id': order.id,
-                    'total_amount': float(order.total_amount),
-                    'status': order.status,
-                    'created_at': order.created_at.isoformat() if order.created_at else None
-                })
+        # Total customers
+        total_customers = Customer.query.count()
         
-        return jsonify(orders_data)
-        
-    except Exception as e:
-        print(f"Recent orders error: {str(e)}")
-        return jsonify({'error': 'Failed to fetch recent orders'}), 500
-
-@analytics_bp.route('/analytics/summary', methods=['GET'])
-def get_analytics_summary():
-    """Get a summary of key analytics metrics"""
-    try:
-        # Get date range
-        try:
-            days = int(request.args.get('days', 30))
-            if days <= 0:
-                days = 30
-        except (ValueError, TypeError):
-            days = 30
-            
-        start_date = datetime.now() - timedelta(days=days)
-        
-        # Key metrics
-        total_revenue = db.session.query(func.sum(Order.total_amount)).filter(
-            Order.status != 'cancelled',
-            Order.created_at >= start_date
-        ).scalar() or 0
-        
-        total_orders = Order.query.filter(
-            Order.status != 'cancelled',
-            Order.created_at >= start_date
+        # New customers in period
+        new_customers = Customer.query.filter(
+            Customer.created_at >= start_date
         ).count()
         
-        active_products = Product.query.filter_by(is_active=True).count()
-        low_stock_count = Product.query.filter(
-            Product.stock_quantity < 10,
-            Product.is_active == True
-        ).count()
+        # Top customers by order value
+        top_customers = db.session.query(
+            Customer.first_name,
+            Customer.last_name,
+            Customer.email,
+            func.count(Order.id).label('order_count'),
+            func.sum(Order.total_amount).label('total_spent')
+        ).join(Order).filter(
+            Order.status != 'cancelled'
+        ).group_by(Customer.id).order_by(
+            func.sum(Order.total_amount).desc()
+        ).limit(10).all()
+        
+        top_customers_data = [
+            {
+                'name': f"{customer.first_name} {customer.last_name}",
+                'email': customer.email,
+                'order_count': int(customer.order_count),
+                'total_spent': float(customer.total_spent)
+            }
+            for customer in top_customers
+        ]
         
         return jsonify({
-            'period_days': days,
-            'total_revenue': float(total_revenue),
-            'total_orders': total_orders,
-            'active_products': active_products,
-            'low_stock_count': low_stock_count,
-            'average_order_value': float(total_revenue / total_orders) if total_orders > 0 else 0.0
+            'total_customers': total_customers,
+            'new_customers': new_customers,
+            'top_customers': top_customers_data
         })
         
     except Exception as e:
-        print(f"Analytics summary error: {str(e)}")
-        return jsonify({'error': 'Failed to fetch analytics summary'}), 500
+        print(f"Customer analytics error: {str(e)}")
+        return jsonify({'error': 'Failed to fetch customer analytics'}), 500

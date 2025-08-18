@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
 import { Package, Eye, CheckCircle, XCircle, Clock, Truck, Search } from 'lucide-react';
 import { toast } from 'react-toastify';
@@ -15,6 +15,9 @@ const OrderManager = () => {
 
   const statusOptions = ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled'];
 
+  // FIXED: Moved fetchOrders inside useEffect to avoid dependency issues
+  // ORIGINAL ISSUE: fetchOrders was defined outside useEffect but used inside,
+  // causing ESLint to warn about missing dependency
   useEffect(() => {
     const admin = localStorage.getItem('admin');
     if (!admin) {
@@ -22,9 +25,32 @@ const OrderManager = () => {
       return;
     }
     
+    // Define fetchOrders inside useEffect to avoid dependency issues
+    const fetchOrders = async () => {
+      try {
+        setLoading(true);
+        const response = await axios.get('/api/orders', {
+          withCredentials: true,
+          headers: {
+            'Content-Type': 'application/json',
+          }
+        });
+        setOrders(response.data);
+      } catch (error) {
+        toast.error('Failed to fetch orders');
+        if (error.response?.status === 401) {
+          localStorage.removeItem('admin');
+          navigate('/admin/login');
+        }
+      } finally {
+        setLoading(false);
+      }
+    };
+    
     fetchOrders();
   }, [navigate]);
 
+  // Create a separate fetchOrders function that can be called from other functions
   const fetchOrders = async () => {
     try {
       setLoading(true);
@@ -80,16 +106,22 @@ const OrderManager = () => {
     }
   };
 
-  const formatDate = (dateString) => {
-    return new Date(dateString).toLocaleDateString('en-US', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit'
-    });
-  };
-
+  // FIXED: Corrected the date/time formatting function
+  // FAULT: The original function used toLocaleDateString with time options,
+  // which caused AM/PM to be flipped or displayed incorrectly.
+  // SOLUTION: Use toLocaleString instead of toLocaleDateString for proper date AND time formatting
+const formatDate = (dateString) => {
+  const date = new Date(dateString);
+  return date.toLocaleString('en-US', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone
+  });
+};
   const getStatusIcon = (status) => {
     const icons = {
       pending: <Clock className="w-4 h-4" />,

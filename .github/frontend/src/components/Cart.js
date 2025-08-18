@@ -1,14 +1,12 @@
 import React, { useState } from 'react';
 import { useCart } from './CartContext';
 import { ShoppingCart, Plus, Minus, Trash2, X, ShoppingBag } from 'lucide-react';
-import { toast } from 'react-toastify';
 import { useNavigate } from 'react-router-dom';
-
+import { toast } from 'react-toastify';
 
 const CartDropdown = ({ isOpen, onClose }) => {
-    const navigate = useNavigate();
   const { cartItems, updateQuantity, removeFromCart, getCartTotal, clearCart } = useCart();
-
+  const navigate = useNavigate();
   if (!isOpen) return null;
 
   const handleQuantityChange = (productId, newQuantity) => {
@@ -23,6 +21,7 @@ const CartDropdown = ({ isOpen, onClose }) => {
     
     // Close cart and navigate to checkout
     onClose();
+    // You can add navigation to checkout page here if you have one
     navigate('/OrderForm');
   };
 

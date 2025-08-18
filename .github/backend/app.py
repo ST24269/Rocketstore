@@ -92,6 +92,71 @@ def calculate_discount(subtotal):
     else:
         return 0.0
 
+# Add pricing rules endpoint
+@app.route('/api/orders/pricing-rules', methods=['GET'])
+def get_pricing_rules():
+    """Get pricing rules for frontend"""
+    return jsonify({
+        'free_delivery_threshold': 50,
+        'discount_threshold': 100,
+        'discount_amount': 10,
+        'standard_delivery_fee': 5.99
+    })
+
+# Add order validation endpoint
+@app.route('/api/orders/validate', methods=['POST'])
+def validate_order():
+    """Validate order items before submission"""
+    try:
+        data = request.get_json()
+        
+        if not data or 'order_items' not in data:
+            return jsonify({'valid': False, 'errors': ['Missing order items']}), 400
+        
+        order_items_data = data['order_items']
+        errors = []
+        
+        for item_data in order_items_data:
+            if 'product_id' not in item_data or 'quantity' not in item_data:
+                errors.append('Missing product_id or quantity in order item')
+                continue
+            
+            product = Product.query.get(item_data['product_id'])
+            if not product:
+                errors.append(f"Product {item_data['product_id']} not found")
+                continue
+            
+            if not product.is_active:
+                errors.append(f"{product.name} is no longer available")
+                continue
+            
+            try:
+                quantity = int(item_data['quantity'])
+            except (ValueError, TypeError):
+                errors.append(f"Invalid quantity for product {product.name}")
+                continue
+            
+            if quantity <= 0:
+                errors.append(f"Invalid quantity for {product.name}")
+                continue
+            
+            if product.stock_quantity < quantity:
+                errors.append(f"Not enough stock for {product.name}. Available: {product.stock_quantity}")
+                continue
+            
+            if quantity > product.max_per_order:
+                errors.append(f"Maximum {product.max_per_order} items allowed for {product.name}")
+                continue
+        
+        if errors:
+            return jsonify({'valid': False, 'errors': errors}), 400
+        
+        return jsonify({'valid': True})
+        
+    except Exception as e:
+        print(f"Order validation error: {str(e)}")
+        return jsonify({'valid': False, 'errors': ['Validation failed']}), 500
+
 @app.route('/api/orders', methods=['POST'])
 def create_order():
     """Create a new order with server-side calculations"""
@@ -303,7 +368,7 @@ def cancel_order(order_id):
                 product.stock_quantity += item.quantity
         
         order.status = 'cancelled'
-        order.updated_at = datetime.utcnow()
+        order.updated_at = datetime.now()
         
         db.session.commit()
         
@@ -331,7 +396,7 @@ def update_order_status(order_id):
             return jsonify({'error': 'Invalid status'}), 400
         
         order.status = new_status
-        order.updated_at = datetime.utcnow()
+        order.updated_at = datetime.now()
         
         db.session.commit()
         

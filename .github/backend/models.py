@@ -15,7 +15,7 @@ class Product(db.Model):
     image_url = db.Column(db.String(200))
     max_per_order = db.Column(db.Integer, default=10)
     is_active = db.Column(db.Boolean, default=True)
-    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_at = db.Column(db.DateTime, default=datetime.now)
     
     # Relationship with order items
     order_items = db.relationship('OrderItem', backref='product', lazy=True)
@@ -31,8 +31,8 @@ class Product(db.Model):
             'image_url': self.image_url,
             'max_per_order': self.max_per_order,
             'is_active': self.is_active,
-            # FIXED: Add 'Z' to indicate UTC timezone
-            'created_at': self.created_at.isoformat() + 'Z' if self.created_at else None
+            # FIXED: Use proper ISO format without adding extra 'Z'
+            'created_at': self.created_at.isoformat() if self.created_at else None
         }
 
 class Customer(db.Model):
@@ -43,7 +43,7 @@ class Customer(db.Model):
     last_name = db.Column(db.String(50), nullable=False)
     phone = db.Column(db.String(20))
     address = db.Column(db.Text)
-    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_at = db.Column(db.DateTime, default=datetime.now)
     
     # Relationship with orders
     orders = db.relationship('Order', backref='customer', lazy=True)
@@ -56,8 +56,8 @@ class Customer(db.Model):
             'last_name': self.last_name,
             'phone': self.phone,
             'address': self.address,
-            # FIXED: Add 'Z' to indicate UTC timezone
-            'created_at': self.created_at.isoformat() + 'Z' if self.created_at else None
+            # FIXED: Use proper ISO format without adding extra 'Z'
+            'created_at': self.created_at.isoformat() if self.created_at else None
         }
 
 class Order(db.Model):
@@ -71,8 +71,8 @@ class Order(db.Model):
     delivery_fee = db.Column(db.Float, default=0.0)
     total_amount = db.Column(db.Float, nullable=False)
     notes = db.Column(db.Text)
-    created_at = db.Column(db.DateTime, default=datetime.utcnow)
-    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = db.Column(db.DateTime, default=datetime.now)
+    updated_at = db.Column(db.DateTime, default=datetime.now, onupdate=datetime.now)
     
     # Relationship with order items
     order_items = db.relationship('OrderItem', backref='order', lazy=True, cascade='all, delete-orphan')
@@ -94,9 +94,9 @@ class Order(db.Model):
             'delivery_fee': self.delivery_fee,
             'total_amount': self.total_amount,
             'notes': self.notes,
-            # FIXED: Add 'Z' to indicate UTC timezone
-            'created_at': self.created_at.isoformat() + 'Z' if self.created_at else None,
-            'updated_at': self.updated_at.isoformat() + 'Z' if self.updated_at else None,
+            # FIXED: Use proper ISO format without adding extra 'Z'
+            'created_at': self.created_at.isoformat() if self.created_at else None,
+            'updated_at': self.updated_at.isoformat() if self.updated_at else None,
             'order_items': [item.to_dict() for item in self.order_items]
         }
 
@@ -127,7 +127,7 @@ class Admin(db.Model):
     email = db.Column(db.String(120), unique=True, nullable=False)
     password_hash = db.Column(db.String(128))
     is_active = db.Column(db.Boolean, default=True)
-    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_at = db.Column(db.DateTime, default=datetime.now)
     
     def to_dict(self):
         return {
@@ -135,6 +135,6 @@ class Admin(db.Model):
             'username': self.username,
             'email': self.email,
             'is_active': self.is_active,
-            # FIXED: Add 'Z' to indicate UTC timezone
-            'created_at': self.created_at.isoformat() + 'Z' if self.created_at else None
+            # FIXED: Use proper ISO format without adding extra 'Z'
+            'created_at': self.created_at.isoformat() if self.created_at else None
         }

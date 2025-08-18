@@ -266,7 +266,7 @@ def update_stock(product_id):
         print(f"Update stock error: {str(e)}")
         return jsonify({'error': 'Failed to update stock'}), 500
 
-# Admin-only route to get all products (including inactive)
+# FIXED: Get all products for admin (including inactive)
 @products_bp.route('/products/admin', methods=['GET'])
 def get_all_products_admin():
     """Get all products for admin (including inactive)"""
@@ -275,7 +275,28 @@ def get_all_products_admin():
             return jsonify({'error': 'Unauthorized - Please login as admin'}), 401
         
         products = Product.query.all()
-        return jsonify([product.to_dict() for product in products])
+        products_data = []
+        
+        for product in products:
+            try:
+                product_dict = product.to_dict()
+                products_data.append(product_dict)
+            except Exception as e:
+                print(f"Error converting product {product.id} to dict: {str(e)}")
+                # Fallback basic product info
+                products_data.append({
+                    'id': product.id,
+                    'name': product.name or 'Unknown Product',
+                    'description': product.description or '',
+                    'price': float(product.price) if product.price else 0.0,
+                    'stock_quantity': product.stock_quantity or 0,
+                    'category': product.category or 'accessories',
+                    'max_per_order': product.max_per_order or 1,
+                    'image_url': product.image_url or '',
+                    'is_active': product.is_active
+                })
+        
+        return jsonify(products_data)
     except Exception as e:
         print(f"Get admin products error: {str(e)}")
         return jsonify({'error': 'Failed to fetch products'}), 500

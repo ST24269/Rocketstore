@@ -163,3 +163,94 @@ def get_pricing_rules():
         
     except Exception as e:
         return jsonify({'error': str(e)}), 500
+
+# FIXED: Add session-based admin authentication function
+def check_admin_auth():
+    """Check if admin is authenticated"""
+    from flask import session
+    admin_id = session.get('admin_id')
+    if admin_id:
+        print(f"Admin authenticated: {admin_id}")
+        return True
+    else:
+        print("Admin not authenticated - no admin_id in session")
+        return False
+
+# FIXED: Get all orders with proper authentication
+@orders_bp.route('/orders', methods=['GET'])
+def get_orders():
+    """Get all orders (admin only)"""
+    try:
+        # Check admin authentication
+        if not check_admin_auth():
+            return jsonify({'error': 'Unauthorized - Please login as admin'}), 401
+            
+        orders = Order.query.order_by(desc(Order.created_at)).all()
+        return jsonify([order.to_dict() for order in orders])
+        
+    except Exception as e:
+        print(f"Get orders error: {str(e)}")
+        return jsonify({'error': 'Failed to fetch orders'}), 500
+
+# FIXED: Update order status with authentication
+@orders_bp.route('/orders/<int:order_id>/status', methods=['PUT'])
+def update_order_status(order_id):
+    """Update order status (admin only)"""
+    try:
+        if not check_admin_auth():
+            return jsonify({'error': 'Unauthorized - Please login as admin'}), 401
+            
+        order = Order.query.get_or_404(order_id)
+        data = request.get_json()
+        
+        if not data or 'status' not in data:
+            return jsonify({'error': 'Status is required'}), 400
+        
+        new_status = data.get('status')
+        valid_statuses = ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled']
+        
+        if new_status not in valid_statuses:
+            return jsonify({'error': 'Invalid status'}), 400
+        
+        order.status = new_status
+        order.updated_at = datetime.now()
+        
+        db.session.commit()
+        
+        return jsonify(order.to_dict())
+        
+    except Exception as e:
+        db.session.rollback()
+        print(f"Update order status error: {str(e)}")
+        return jsonify({'error': 'Failed to update order status'}), 500
+
+# FIXED: Cancel order with authentication  
+@orders_bp.route('/orders/<int:order_id>/cancel', methods=['PUT'])
+def cancel_order(order_id):
+    """Cancel an order and restore stock (admin only)"""
+    try:
+        if not check_admin_auth():
+            return jsonify({'error': 'Unauthorized - Please login as admin'}), 401
+            
+        order = Order.query.get_or_404(order_id)
+        
+        if order.status == 'cancelled':
+            return jsonify({'error': 'Order is already cancelled'}), 400
+        
+        # Restore stock for each item
+        for item in order.order_items:
+            product = Product.query.get(item.product_id)
+            if product:
+                product.stock_quantity += item.quantity
+        
+        order.status = 'cancelled'
+        order.updated_at = datetime.now()
+        
+        db.session.commit()
+        
+        return jsonify(order.to_dict())
+        
+    except Exception as e:
+        db.session.rollback()
+        print(f"Cancel order error: {str(e)}")
+        return jsonify({'error': 'Failed to cancel order'}), 500
